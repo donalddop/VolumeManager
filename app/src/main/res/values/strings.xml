@@ -135,6 +135,7 @@
     <string name="settings_mix_all_active">Active</string>
     <string name="settings_mix_all_needs_shizuku">Waiting for Shizuku</string>
     <string name="settings_mix_all_waiting_call">Waiting until the call is over</string>
+    <string name="settings_mix_all_stuck">Audio focus is stuck on a call that already ended - restart your phone to fix it</string>
     <string name="settings_mix_all_failed">Could not switch on (see logcat: MixAllFocusPolicy)</string>
     <string name="settings_call_pause">Pause music during calls</string>
     <string name="settings_call_pause_desc">Stays paused after the call until you press play yourself</string>

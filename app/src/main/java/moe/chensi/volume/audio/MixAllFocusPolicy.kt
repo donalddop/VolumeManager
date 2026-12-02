@@ -52,8 +52,12 @@ import java.lang.reflect.Method
  * LOCK entry on that stack for every call; if the call is still on when we register, its
  * abandon never clears the entry, canReassignAudioFocus() stays false and every later focus
  * request FAILS before it even reaches us (happened on 2026-12-02: registered at 10:15:55,
- * the call's abandon came at 10:15:57). So we only register while the audio mode is NORMAL and
- * the top of the focus stack (read from dumpsys through Shizuku) isn't locked.
+ * the call's abandon came at 10:15:57, and every app stayed mute until a reboot). So we only
+ * register while the audio mode is NORMAL and the top of the focus stack (read from dumpsys
+ * through Shizuku) isn't locked, and we read that stack once more right after registering: a call
+ * can start inside that window, and backing out at once is what keeps its abandon on Android's own
+ * path. A lock that is already stuck cannot be repaired from here (see [parseFocusLock]), so it
+ * gets its own status and the user is told to restart instead of waiting for a call that ended.
  *
  * Risk: a requester waits at most 250 ms (AudioManager.EXT_FOCUS_POLICY_TIMEOUT_MS) for our
  * answer and gets FAILED after that. Our answer runs on its own thread and is a single direct
@@ -61,7 +65,7 @@ import java.lang.reflect.Method
  * freeze. Not verified on a device yet.
  */
 class MixAllFocusPolicy(private val context: Context, private val audioManager: AudioManager) {
-    enum class Status { Off, Active, NeedsShizuku, WaitingForCallEnd, Failed }
+    enum class Status { Off, Active, NeedsShizuku, WaitingForCallEnd, FocusStuck, Failed }
 
     private val _status = MutableStateFlow(Status.Off)
     val status: StateFlow<Status> = _status.asStateFlow()
@@ -133,9 +137,17 @@ class MixAllFocusPolicy(private val context: Context, private val audioManager: 
             _status.value = Status.NeedsShizuku
             return
         }
-        if (audioManager.mode != AudioManager.MODE_NORMAL || focusStackLocked()) {
-            Log.i(TAG, "Call or locked focus (mode ${audioManager.mode}), registering later")
-            _status.value = Status.WaitingForCallEnd
+        val lockBefore =
+            if (audioManager.mode != AudioManager.MODE_NORMAL) FocusLock.Call else focusLockState()
+        if (lockBefore != FocusLock.None) {
+            if (lockBefore == FocusLock.Stale) {
+                // Only a reboot, or a call that ends with no policy registered, pops that entry.
+                Log.w(TAG, "A leftover call LOCK is stuck on the focus stack; a reboot is needed")
+                _status.value = Status.FocusStuck
+            } else {
+                Log.i(TAG, "Call or locked focus (mode ${audioManager.mode}), registering later")
+                _status.value = Status.WaitingForCallEnd
+            }
             // The mode listener covers calls ending; the timer covers a lock left behind otherwise
             scheduleRetry(LOCKED_RETRY_MS)
             return
@@ -174,6 +186,20 @@ class MixAllFocusPolicy(private val context: Context, private val audioManager: 
         policy = p
         _status.value = Status.Active
         Log.i(TAG, "Focus policy active: every app may play at the same time")
+
+        // A call can start between the check above and registerAudioPolicy. Its LOCK is then
+        // already on MediaFocusControl's stack while the abandon would come to us, which is the
+        // exact combination that leaves the lock there for good and mutes every app. Backing out
+        // keeps that abandon on Android's own path. Unknown is deliberately left alone: the check
+        // before registering already refuses that case, and treating an unreadable dumpsys as a
+        // lock here would register and unregister in a loop.
+        val lockAfter = focusLockState()
+        if (lockAfter == FocusLock.Call || lockAfter == FocusLock.Stale) {
+            Log.w(TAG, "A call started while registering; backing out so its lock can clear")
+            unregister()
+            _status.value = Status.WaitingForCallEnd
+            scheduleRetry(CALL_END_SETTLE_MS)
+        }
     }
 
     /**
@@ -193,27 +219,25 @@ class MixAllFocusPolicy(private val context: Context, private val audioManager: 
         }
     }
 
+    /** What the top of MediaFocusControl's own focus stack says about calls. */
+    internal enum class FocusLock { None, Call, Stale, Unknown }
+
     /**
-     * Is the top of MediaFocusControl's own focus stack a locked owner (a call)? There's no API
-     * for it, so this parses the "Audio Focus stack entries" block of `dumpsys audio`, where the
-     * last line is the top. If dumpsys can't be read we assume locked: registering on top of a
-     * call lock breaks focus for every app, waiting only delays this feature.
+     * Runs `dumpsys audio` through Shizuku and classifies the top of the focus stack. There is no
+     * API for that stack, hence the dumpsys route. Unknown on failure, which the caller treats as
+     * "a call holds it": registering on top of a call lock breaks focus for every app, while
+     * waiting only delays this feature.
      */
-    private fun focusStackLocked(): Boolean = try {
+    private fun focusLockState(): FocusLock = try {
         val process = Reflect.onClass(Shizuku::class.java)
             .call("newProcess", arrayOf("dumpsys", "audio"), null, null)
             .get<ShizukuRemoteProcess>()
         val text = process.inputStream.bufferedReader().use { it.readText() }
         process.waitFor()
-        val top = text.substringAfter("Audio Focus stack entries", "")
-            .lineSequence().drop(1).map { it.trim() }
-            .takeWhile { it.startsWith("source:") }
-            .lastOrNull()
-        val flags = top?.let { FLAGS.find(it)?.groupValues?.get(1) }.orEmpty()
-        top != null && ("LOCK" in flags.split('|') || CALL_CLIENT_ID in top)
+        parseFocusLock(text, audioManager.mode == AudioManager.MODE_NORMAL)
     } catch (t: Throwable) {
         Log.w(TAG, "Couldn't read the focus stack, assuming a call holds it", t)
-        true
+        FocusLock.Unknown
     }
 
     private fun unregister() {
@@ -320,6 +344,39 @@ class MixAllFocusPolicy(private val context: Context, private val audioManager: 
         private const val CALL_END_SETTLE_MS = 3_000L
         private const val LOCKED_RETRY_MS = 60_000L
         private val FLAGS = Regex("flags: (\\S+)")
+
+        /** `dumpsys audio` prints this when no app owns the audio mode, so no call is going on. */
+        private val MODE_OWNER_NONE = Regex("""Mode owner:\s*None""")
+
+        /**
+         * Pure half of [focusLockState], split off so it can be unit-tested against real
+         * `dumpsys audio` output. The last `source:` line of the "Audio Focus stack entries"
+         * block is the top of the stack.
+         *
+         * A LOCK on top does not have to mean a call is going on: a call that ended while a focus
+         * policy was registered leaves its entry behind for good, because Telecom's abandon went
+         * to the policy instead of to MediaFocusControl. Such a leftover is told apart from a real
+         * call by the audio mode, which is NORMAL with no mode owner once the call is over.
+         *
+         * Checked against AOSP master: requestAudioFocus() calls canReassignAudioFocus() before it
+         * hands anything to an external policy, so while that LOCK is on top every request without
+         * AUDIOFOCUS_FLAG_DELAY_OK returns FAILED and never reaches us. Registering anyway was the
+         * first idea and does not help; only a reboot clears it.
+         */
+        internal fun parseFocusLock(dumpsysAudio: String, modeIsNormal: Boolean): FocusLock {
+            val top = dumpsysAudio.substringAfter("Audio Focus stack entries", "")
+                .lineSequence().drop(1).map { it.trim() }
+                .takeWhile { it.startsWith("source:") }
+                .lastOrNull() ?: return FocusLock.None
+            val flags = FLAGS.find(top)?.groupValues?.get(1).orEmpty()
+            val locked = "LOCK" in flags.split('|') || CALL_CLIENT_ID in top
+            return when {
+                !locked -> FocusLock.None
+                !modeIsNormal -> FocusLock.Call
+                MODE_OWNER_NONE.containsMatchIn(dumpsysAudio) -> FocusLock.Stale
+                else -> FocusLock.Call
+            }
+        }
 
         private const val SHELL_UID = 2000 // Process.SHELL_UID is @SystemApi
         private const val SHELL_PACKAGE = "com.android.shell"

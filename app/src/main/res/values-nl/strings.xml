@@ -72,6 +72,7 @@
     <string name="settings_mix_all_active">Actief</string>
     <string name="settings_mix_all_needs_shizuku">Wacht op Shizuku</string>
     <string name="settings_mix_all_waiting_call">Wacht tot het gesprek voorbij is</string>
+    <string name="settings_mix_all_stuck">Audiofocus hangt nog aan een gesprek dat al voorbij is - herstart je telefoon</string>
     <string name="settings_mix_all_failed">Kon niet aan (zie logcat: MixAllFocusPolicy)</string>
     <string name="settings_call_pause">Muziek pauzeren tijdens gesprekken</string>
     <string name="settings_call_pause_desc">Blijft gepauzeerd na het gesprek tot je zelf op play drukt</string>

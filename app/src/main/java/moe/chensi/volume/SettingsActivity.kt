@@ -324,6 +324,8 @@ class SettingsActivity : ComponentActivity() {
                                     stringResource(R.string.settings_mix_all_needs_shizuku)
                                 moe.chensi.volume.audio.MixAllFocusPolicy.Status.WaitingForCallEnd ->
                                     stringResource(R.string.settings_mix_all_waiting_call)
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.FocusStuck ->
+                                    stringResource(R.string.settings_mix_all_stuck)
                                 moe.chensi.volume.audio.MixAllFocusPolicy.Status.Failed ->
                                     stringResource(R.string.settings_mix_all_failed)
                             }
