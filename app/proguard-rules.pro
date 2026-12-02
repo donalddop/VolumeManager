@@ -18,3 +18,8 @@
 -keepclassmembers class rikka.shizuku.Shizuku {
     static private rikka.shizuku.ShizukuRemoteProcess newProcess(java.lang.String[], java.lang.String[], java.lang.String);
 }
+# MixAllFocusPolicy overrides callbacks of the @SystemApi AudioPolicy.AudioPolicyFocusListener,
+# which only exists as a compile-only stub (hidden-stub/), so R8 can't see the framework class.
+-keep class moe.chensi.volume.audio.MixAllFocusPolicy$* { *; }
+-dontwarn android.media.audiopolicy.**
+-dontwarn android.media.AudioFocusInfo

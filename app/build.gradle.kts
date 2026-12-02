@@ -93,6 +93,8 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.hiddenapibypass)
+    // Stubs for @SystemApi classes (AudioPolicy, AudioFocusInfo); never packaged, see hidden-stub/
+    compileOnly(project(":hidden-stub"))
 
     implementation(libs.androidx.datastore.core.android)
     implementation(libs.androidx.datastore.preferences)

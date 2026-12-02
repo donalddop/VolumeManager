@@ -307,6 +307,37 @@ class SettingsActivity : ComponentActivity() {
                             )
                         }
 
+                        // ---------- Audio ----------
+                        item { Section(stringResource(R.string.settings_section_audio)) }
+                        item {
+                            BoolRow(
+                                stringResource(R.string.settings_mix_all),
+                                stringResource(R.string.settings_mix_all_desc),
+                                s.mixAllAudio
+                            )
+                            val status by app.mixAllPolicy.status.collectAsState()
+                            val statusText = when (status) {
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.Off -> null
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.Active ->
+                                    stringResource(R.string.settings_mix_all_active)
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.NeedsShizuku ->
+                                    stringResource(R.string.settings_mix_all_needs_shizuku)
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.WaitingForCallEnd ->
+                                    stringResource(R.string.settings_mix_all_waiting_call)
+                                moe.chensi.volume.audio.MixAllFocusPolicy.Status.Failed ->
+                                    stringResource(R.string.settings_mix_all_failed)
+                            }
+                            if (statusText != null) {
+                                Text(
+                                    statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (status == moe.chensi.volume.audio.MixAllFocusPolicy.Status.Active)
+                                        MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
                         // ---------- Floating button ----------
                         item { Section(stringResource(R.string.settings_section_floating)) }
                         item {

@@ -52,6 +52,11 @@ class MyApplication : Application() {
         Manager(this, dataStore)
     }
 
+    /** Started and stopped by the accessibility service, see Service.onServiceConnected. */
+    val mixAllPolicy by lazy {
+        moe.chensi.volume.audio.MixAllFocusPolicy(this, manager.audioManager)
+    }
+
     override fun onCreate() {
         super.onCreate()
 

@@ -100,6 +100,13 @@ class AppSettings(private val prefs: SharedPreferences) {
     /** With headphones / a headset on, keep the music playing: the user pauses it himself if needed. */
     val callKeepPlayingWithHeadset = BoolSetting("call_keep_playing_with_headset", true)
 
+    // ---- Audio ----
+    /**
+     * Let every app play at the same time (no app pauses another one), via an audio focus
+     * policy registered through Shizuku. Off by default: it changes system-wide behavior.
+     */
+    val mixAllAudio = BoolSetting("mix_all_audio", false)
+
     // ---- Floating button ----
     /** Opacity of the floating button when tucked against the edge (original: 50). */
     val floatingCollapsedOpacityPct = IntSetting("floating_collapsed_opacity_pct", 50, 10, 100, 5)
@@ -111,6 +118,7 @@ class AppSettings(private val prefs: SharedPreferences) {
         keysIgnoreCamera, keysIgnoreScreenOff, keysIgnoreLockScreen, keysIgnoreInCall, keysFirstPressAdjusts,
         keysAlwaysMedia, keysRepeatInitialDelayMs, keysRepeatIntervalMs,
         floatingCollapsedOpacityPct, callPauseMedia, callPauseOnRing, callKeepPlayingWithHeadset,
+        mixAllAudio,
     )
 
     fun resetAll() {

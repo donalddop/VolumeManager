@@ -66,6 +66,13 @@
     <string name="stream_media">Media</string>
     <string name="stream_call">Bellen</string>
     <string name="settings_section_calls">Gesprekken</string>
+    <string name="settings_section_audio">Geluid</string>
+    <string name="settings_mix_all">Alle apps tegelijk afspelen</string>
+    <string name="settings_mix_all_desc">Geen app pauzeert meer een andere, net als de mixer op een pc. Wekkers pauzeren je media nog wel en gesprekken zetten het zachter. Heeft Shizuku nodig om aan te zetten.</string>
+    <string name="settings_mix_all_active">Actief</string>
+    <string name="settings_mix_all_needs_shizuku">Wacht op Shizuku</string>
+    <string name="settings_mix_all_waiting_call">Wacht tot het gesprek voorbij is</string>
+    <string name="settings_mix_all_failed">Kon niet aan (zie logcat: MixAllFocusPolicy)</string>
     <string name="settings_call_pause">Muziek pauzeren tijdens gesprekken</string>
     <string name="settings_call_pause_desc">Blijft gepauzeerd na het gesprek tot je zelf op play drukt</string>
     <string name="settings_call_pause_needs_access">Heeft meldingstoegang nodig om je muziek-apps te bedienen</string>

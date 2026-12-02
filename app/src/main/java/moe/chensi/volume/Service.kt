@@ -453,10 +453,16 @@ class Service : AccessibilityService() {
         registerReceiver(broadcastReceiver, IntentFilter(ACTION_SHOW_VIEW), RECEIVER_NOT_EXPORTED)
         runCatching { cameraManager.registerAvailabilityCallback(cameraCallback, handler) }
         callMediaPauser = moe.chensi.volume.calls.CallMediaPauser(this, app.settings).also { it.start() }
+        mixAllPolicy = app.mixAllPolicy
 
         preferenceScope?.cancel()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         preferenceScope = scope
+        scope.launch {
+            // Only while this service runs: a requester gets FAILED if we don't answer within
+            // 250 ms, so the policy must never outlive the process state that keeps us awake.
+            app.settings.mixAllAudio.flow.collect { app.mixAllPolicy.setEnabled(it) }
+        }
         scope.launch {
             combine(app.floatingButtonEnabled, app.floatingButtonSize) { enabled, sizeDp ->
                 enabled to sizeDp
@@ -543,6 +549,7 @@ class Service : AccessibilityService() {
     }
 
     private var callMediaPauser: moe.chensi.volume.calls.CallMediaPauser? = null
+    private var mixAllPolicy: moe.chensi.volume.audio.MixAllFocusPolicy? = null
 
     // ---- Camera detection ----
     private val cameraManager by lazy {
@@ -588,6 +595,9 @@ class Service : AccessibilityService() {
         unregisterReceiver(broadcastReceiver)
         runCatching { cameraManager.unregisterAvailabilityCallback(cameraCallback) }
         callMediaPauser?.stop()
+        // A cached (frozen) process can't answer focus requests, which would make every app
+        // fail to play. Hand focus back to Android while the service is gone.
+        mixAllPolicy?.setEnabled(false)
         super.onDestroy()
     }
 

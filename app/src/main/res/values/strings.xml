@@ -129,6 +129,13 @@
     <string name="compact_output">Output</string>
     <string name="settings_compact_alarm">Show alarm volume in compact panel</string>
     <string name="settings_section_calls">Calls</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_mix_all">Play all apps at the same time</string>
+    <string name="settings_mix_all_desc">No app pauses another one anymore, like the mixer on a PC. Alarms still pause your media and calls lower it. Needs Shizuku once to switch on.</string>
+    <string name="settings_mix_all_active">Active</string>
+    <string name="settings_mix_all_needs_shizuku">Waiting for Shizuku</string>
+    <string name="settings_mix_all_waiting_call">Waiting until the call is over</string>
+    <string name="settings_mix_all_failed">Could not switch on (see logcat: MixAllFocusPolicy)</string>
     <string name="settings_call_pause">Pause music during calls</string>
     <string name="settings_call_pause_desc">Stays paused after the call until you press play yourself</string>
     <string name="settings_call_pause_needs_access">Needs notification access to control your music apps</string>
