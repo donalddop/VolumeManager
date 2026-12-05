@@ -232,7 +232,14 @@ class Service : AccessibilityService() {
                 return VolumeManagerTheme {
                     Surface(
                         modifier = Modifier
-                            .then(if (widthPct > 0) Modifier.fillMaxWidth() else Modifier)
+                            // The compact panel is a row of sliders, so a percentage width
+                            // only adds empty space to the left and right of them. The width
+                            // setting therefore applies to the full-list layout only; the
+                            // compact panel always hugs its content.
+                            .then(
+                                if (widthPct > 0 && panelLayout != 0) Modifier.fillMaxWidth()
+                                else Modifier
+                            )
                             .then(
                                 if (maxHeightPct > 0) {
                                     Modifier.heightIn(max = (screenHeightDp * maxHeightPct / 100).dp)
@@ -331,7 +338,10 @@ class Service : AccessibilityService() {
         layoutParams.x = if (hAnchor == 2) -xPx else xPx
         layoutParams.y = if (vAnchor == 2) -yPx else yPx
         val widthPct = s.panelWidthPct.value
-        layoutParams.width = if (widthPct > 0) {
+        // Same reason as in Content(): a percentage width belongs to the full list. The
+        // compact panel keeps WRAP_CONTENT so the window itself hugs the sliders instead of
+        // leaving a stretched, mostly empty surface around them.
+        layoutParams.width = if (widthPct > 0 && s.panelLayout.value != 0) {
             dm.widthPixels * widthPct / 100
         } else WindowManager.LayoutParams.WRAP_CONTENT
         view?.let { windowManager.updateViewLayout(it, layoutParams) }
@@ -474,7 +484,10 @@ class Service : AccessibilityService() {
             val st = app.settings
             merge(
                 st.panelHorizontalAnchor.flow, st.panelVerticalAnchor.flow,
-                st.panelOffsetXDp.flow, st.panelOffsetYDp.flow, st.panelWidthPct.flow
+                st.panelOffsetXDp.flow, st.panelOffsetYDp.flow, st.panelWidthPct.flow,
+                // The layout choice now decides whether the width percentage is used at all,
+                // so switching it has to re-apply the window layout too.
+                st.panelLayout.flow
             ).collect { applyPanelLayout() }
         }
         scope.launch {

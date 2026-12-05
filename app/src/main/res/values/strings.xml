@@ -84,7 +84,7 @@
     <string name="settings_panel_timeout">Hide after</string>
     <string name="settings_panel_animation">Fade animation</string>
     <string name="settings_panel_scale">Scale</string>
-    <string name="settings_panel_width">Width (of screen)</string>
+    <string name="settings_panel_width">Width (of screen, full list)</string>
     <string name="settings_panel_max_height">Max height (of screen)</string>
     <string name="settings_panel_background">Background opacity</string>
     <string name="settings_panel_blur">Blur behind panel</string>
@@ -142,7 +142,6 @@
     <string name="settings_call_pause_needs_access">Needs notification access to control your music apps</string>
     <string name="settings_call_grant">Grant access</string>
     <string name="settings_call_pause_ring">Already pause while ringing</string>
-    <string name="compact_show_sliders">Show all volumes</string>
     <string name="compact_sound_settings">Sound settings</string>
     <string name="settings_call_keep_headset">Keep playing with headphones on</string>
     <string name="settings_call_keep_headset_desc">Music continues during calls when you wear headphones or a headset; you can pause it yourself</string>

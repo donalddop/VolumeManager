@@ -21,7 +21,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.DoNotDisturbOn
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -55,7 +55,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -69,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -460,17 +460,67 @@ private fun MediaSlider(audioManager: AudioManager, onChange: (() -> Unit)?) {
     )
 }
 /**
- * Samsung-style compact panel.
+ * Lays the slider row out first and then gives the header exactly that width, so the panel
+ * is never wider than the sliders it actually holds.
  *
- * Opens collapsed: one slider for whatever you are most likely reaching for, plus a chevron.
- * Tapping the chevron reveals the sound mode row, every system stream and one slider per app
- * that is actually playing sound right now. The header then carries the output switcher, the
- * jump to the full list and a gear to the system sound settings.
+ * A plain Column cannot do this. With Modifier.width(IntrinsicSize.Max) the header's seven
+ * 40 dp buttons set a floor of roughly 310 dp, which is the empty space this is meant to
+ * remove; with IntrinsicSize.Min the horizontally scrolling slider row reports 0 and the
+ * panel collapses to one button wide. Measuring the sliders first and handing their width
+ * to a header that can wrap is the only order that gets both right.
+ *
+ * [header] is expected to wrap (a FlowRow): when it does not fit in the sliders width it
+ * grows a second line instead of widening the panel. If it still comes out wider than the
+ * sliders - one app playing and nothing else - the panel follows the header, because
+ * clipping the mode buttons would be worse than a little slack under them.
+ */
+@Composable
+private fun ContentWidthPanel(
+    gap: Dp,
+    header: @Composable () -> Unit,
+    sliders: @Composable () -> Unit,
+) {
+    val gapPx = with(LocalDensity.current) { gap.roundToPx() }
+    SubcomposeLayout { constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val sliderParts = subcompose(PanelSlot.Sliders, sliders).map { it.measure(loose) }
+        val sliderWidth = sliderParts.maxOfOrNull { it.width } ?: 0
+        val headerParts = subcompose(PanelSlot.Header, header).map {
+            it.measure(loose.copy(maxWidth = sliderWidth.coerceAtLeast(1)))
+        }
+        val headerWidth = headerParts.maxOfOrNull { it.width } ?: 0
+        val headerHeight = headerParts.maxOfOrNull { it.height } ?: 0
+        val sliderHeight = sliderParts.maxOfOrNull { it.height } ?: 0
+        val gapUsed = if (headerHeight > 0 && sliderHeight > 0) gapPx else 0
+        val width = maxOf(sliderWidth, headerWidth)
+            .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = (headerHeight + sliderHeight + gapUsed)
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            headerParts.forEach { it.placeRelative(0, 0) }
+            sliderParts.forEach { it.placeRelative(0, headerHeight + gapUsed) }
+        }
+    }
+}
+
+/** Subcompose slot ids for [ContentWidthPanel]; the order of measuring is what matters. */
+private enum class PanelSlot { Header, Sliders }
+
+/**
+ * Samsung-style compact panel: the sound mode row, every system stream and one slider per
+ * app that is making sound right now, all of it visible at once.
+ *
+ * It used to open collapsed - a single slider plus a chevron that revealed the rest - and
+ * that chevron is gone as of 2026-12-05 on Donald's request. The panel exists to reach the
+ * app that is playing, so hiding exactly those sliders behind an extra tap defeated the
+ * point. The width follows the content for the same reason (see [ContentWidthPanel]); the
+ * window itself is WRAP_CONTENT unless the full-list layout is chosen.
  *
  * The header uses plain icon buttons rather than an overflow menu: a DropdownMenu needs its
  * own popup window, and this panel lives in an accessibility overlay with no Activity behind
  * it, where popup windows are unreliable.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompactVolumePanel(
     apps: Collection<App>,
@@ -487,9 +537,6 @@ fun CompactVolumePanel(
         mutableIntStateOf(runCatching { notificationManagerProxy.getCurrentInterruptionFilter() }
             .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL))
     }
-
-    // The view is recreated on every show, so the panel starts collapsed again each time.
-    var showAllSliders by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -545,141 +592,114 @@ fun CompactVolumePanel(
 
     val silent = ringerMode != AudioManager.RINGER_MODE_NORMAL
 
-    if (!showAllSliders) {
-        // ---- Collapsed: the one slider you probably came for ----
-        // Media if anything is (or just was) playing, otherwise the ringer, which is the
-        // stream the volume keys target when nothing plays.
-        val mediaActive = playing.isNotEmpty() ||
-            runCatching { audioManager.isMusicActive }.getOrDefault(false)
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (mediaActive) {
-                MediaSlider(audioManager = audioManager, onChange = onChange)
-            } else {
+    ContentWidthPanel(
+        gap = 12.dp,
+        header = {
+            // A FlowRow, not a Row with a weighted Spacer: the spacer pushed the panel to the
+            // full window width, and that stretch is what made a panel with two sliders look
+            // mostly empty. Wrapping keeps every button reachable without setting the width.
+            // The three action buttons share a Row so they wrap as one group instead of one
+            // button dangling onto the next line.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    ModeButton(
+                        Icons.Default.NotificationsActive, stringResource(R.string.mode_sound),
+                        ringerMode == AudioManager.RINGER_MODE_NORMAL
+                    ) { setRinger(AudioManager.RINGER_MODE_NORMAL) }
+                    ModeButton(
+                        Icons.Default.Vibration, stringResource(R.string.mode_vibrate),
+                        ringerMode == AudioManager.RINGER_MODE_VIBRATE
+                    ) { setRinger(AudioManager.RINGER_MODE_VIBRATE) }
+                    ModeButton(
+                        Icons.Default.NotificationsOff, stringResource(R.string.mode_silent),
+                        ringerMode == AudioManager.RINGER_MODE_SILENT
+                    ) { setRinger(AudioManager.RINGER_MODE_SILENT) }
+                }
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        .padding(2.dp)
+                ) {
+                    ModeButton(
+                        Icons.Default.DoNotDisturbOn, stringResource(R.string.mode_dnd), dndOn
+                    ) { toggleDnd() }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ModeButton(
+                        Icons.Default.Speaker, stringResource(R.string.compact_output), false
+                    ) { if (openOutputSwitcher(context)) onCloseRequest() }
+                    ModeButton(
+                        Icons.Default.UnfoldMore, stringResource(R.string.compact_expand), false
+                    ) { onExpand() }
+                    ModeButton(
+                        Icons.Default.SettingsIcon,
+                        stringResource(R.string.compact_sound_settings), false
+                    ) { if (openSoundSettings(context)) onCloseRequest() }
+                }
+            }
+        },
+        sliders = {
+            // Still horizontally scrollable: with every app shown there is no chevron left to
+            // hide behind, so six apps playing have to be reachable by swiping.
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
                 RingSlider(
                     audioManager = audioManager,
                     ringerMode = ringerMode,
                     onSetRinger = { setRinger(it) },
                     onChange = onChange
                 )
-            }
-            ModeButton(
-                Icons.Default.KeyboardArrowDown,
-                stringResource(R.string.compact_show_sliders),
-                false
-            ) {
-                showAllSliders = true
-                // Expanding counts as activity, otherwise the panel can hide itself right
-                // after you opened it up.
-                onChange?.invoke()
-            }
-        }
-        return
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // ---- Header: sound mode + DND on the left, actions on the right ----
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                ModeButton(
-                    Icons.Default.NotificationsActive, stringResource(R.string.mode_sound),
-                    ringerMode == AudioManager.RINGER_MODE_NORMAL
-                ) { setRinger(AudioManager.RINGER_MODE_NORMAL) }
-                ModeButton(
-                    Icons.Default.Vibration, stringResource(R.string.mode_vibrate),
-                    ringerMode == AudioManager.RINGER_MODE_VIBRATE
-                ) { setRinger(AudioManager.RINGER_MODE_VIBRATE) }
-                ModeButton(
-                    Icons.Default.NotificationsOff, stringResource(R.string.mode_silent),
-                    ringerMode == AudioManager.RINGER_MODE_SILENT
-                ) { setRinger(AudioManager.RINGER_MODE_SILENT) }
-            }
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    .padding(2.dp)
-            ) {
-                ModeButton(
-                    Icons.Default.DoNotDisturbOn, stringResource(R.string.mode_dnd), dndOn
-                ) { toggleDnd() }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            ModeButton(
-                Icons.Default.Speaker, stringResource(R.string.compact_output), false
-            ) { if (openOutputSwitcher(context)) onCloseRequest() }
-            ModeButton(
-                Icons.Default.UnfoldMore, stringResource(R.string.compact_expand), false
-            ) { onExpand() }
-            ModeButton(
-                Icons.Default.SettingsIcon, stringResource(R.string.compact_sound_settings), false
-            ) { if (openSoundSettings(context)) onCloseRequest() }
-        }
-
-        // ---- Sliders ----
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            RingSlider(
-                audioManager = audioManager,
-                ringerMode = ringerMode,
-                onSetRinger = { setRinger(it) },
-                onChange = onChange
-            )
-            VerticalStreamSlider(
-                streamType = AudioManager.STREAM_NOTIFICATION,
-                icon = Icons.Default.NotificationsNone,
-                name = stringResource(R.string.stream_notification),
-                audioManager = audioManager,
-                onChange = onChange,
-                dimmed = silent,
-                forceZero = silent,
-                onRaiseFromZero = { setRinger(AudioManager.RINGER_MODE_NORMAL) },
-                // Linked both ways, so the pair stays in step whichever one you grab.
-                linkedStreamType = AudioManager.STREAM_RING
-            )
-            MediaSlider(audioManager = audioManager, onChange = onChange)
-            if (showAlarm) {
                 VerticalStreamSlider(
-                    streamType = AudioManager.STREAM_ALARM,
-                    icon = Icons.Default.Alarm,
-                    name = stringResource(R.string.stream_alarm),
+                    streamType = AudioManager.STREAM_NOTIFICATION,
+                    icon = Icons.Default.NotificationsNone,
+                    name = stringResource(R.string.stream_notification),
                     audioManager = audioManager,
-                    onChange = onChange
+                    onChange = onChange,
+                    dimmed = silent,
+                    forceZero = silent,
+                    onRaiseFromZero = { setRinger(AudioManager.RINGER_MODE_NORMAL) },
+                    // Linked both ways, so the pair stays in step whichever one you grab.
+                    linkedStreamType = AudioManager.STREAM_RING
                 )
-            }
+                MediaSlider(audioManager = audioManager, onChange = onChange)
+                if (showAlarm) {
+                    VerticalStreamSlider(
+                        streamType = AudioManager.STREAM_ALARM,
+                        icon = Icons.Default.Alarm,
+                        name = stringResource(R.string.stream_alarm),
+                        audioManager = audioManager,
+                        onChange = onChange
+                    )
+                }
 
-            if (playing.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(TRACK_HEIGHT)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f))
-                )
-            }
+                if (playing.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .height(TRACK_HEIGHT)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f))
+                    )
+                }
 
-            playing.forEach { app ->
-                key(app.packageName) {
-                    VerticalAppSlider(app, onChange)
+                playing.forEach { app ->
+                    key(app.packageName) {
+                        VerticalAppSlider(app, onChange)
+                    }
                 }
             }
-        }
-    }
+        },
+    )
 }
